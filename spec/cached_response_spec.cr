@@ -28,4 +28,9 @@ describe Kemal::Cache::CachedResponse do
       Kemal::Cache::CachedResponse.from_json(%({"status_code":"bad"}))
     end
   end
+
+  it "reads origin ages previously stored as whole seconds" do
+    restored = Kemal::Cache::CachedResponse.from_json(%({"status_code":200,"headers":{},"body":"cached","origin_age":5}))
+    restored.origin_age.should eq(5.0)
+  end
 end

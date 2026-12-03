@@ -9,7 +9,7 @@ module Kemal::Cache
     getter request_method : String?
     getter vary_request_headers : Hash(String, String?)?
     getter stored_at : Time?
-    getter origin_age : Int64?
+    getter origin_age : Float64?
 
     @[JSON::Field(key: "body")]
     @text_body : String
@@ -22,7 +22,7 @@ module Kemal::Cache
       @request_method : String? = nil,
       @vary_request_headers : Hash(String, String?)? = nil,
       @stored_at : Time? = nil,
-      @origin_age : Int64? = nil,
+      @origin_age : Float64? = nil,
     )
       if body.valid_encoding?
         @text_body = body

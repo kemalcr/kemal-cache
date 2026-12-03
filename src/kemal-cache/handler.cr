@@ -76,9 +76,9 @@ module Kemal::Cache
       prepare_hit_headers(context.response.headers, cached_response.headers)
       restore_headers(context.response.headers, cached_response.headers)
       if stored_at = cached_response.stored_at
-        resident_time = (Time.utc - stored_at).total_seconds.to_i64.clamp(0_i64, MAX_AGE)
-        origin_age = (cached_response.origin_age || 0_i64).clamp(0_i64, MAX_AGE)
-        context.response.headers["Age"] = {origin_age + resident_time, MAX_AGE}.min.to_s
+        resident_time = (Time.utc - stored_at).total_seconds.clamp(0.0, MAX_AGE.to_f64)
+        origin_age = (cached_response.origin_age || 0.0).clamp(0.0, MAX_AGE.to_f64)
+        context.response.headers["Age"] = (origin_age + resident_time).to_i64.clamp(0_i64, MAX_AGE).to_s
       end
       if cached_response.status_code == 200 && not_modified?(context.request, context.response.headers)
         context.response.status_code = 304
@@ -140,7 +140,7 @@ module Kemal::Cache
       capture_output = CaptureIO.new(original_output, @config.max_body_bytes, cache_streaming, before_forward, on_uncacheable) do |started_at|
         if !response.kemal_cache_headers_sent?
           CaptureResult::Pending
-        elsif !storable_response_headers?(response) || response_freshness(response.headers, response_age(response.headers, started_at[0]).seconds).try(&.zero?)
+        elsif !storable_response_headers?(response) || response_freshness(response.headers, response_age(response.headers, started_at[0])).try(&.zero?)
           CaptureResult::Discard
         else
           forwarding_metadata = storage_metadata(response)
@@ -162,9 +162,9 @@ module Kemal::Cache
         stored_at = Time.utc
         if committed_at = forwarded_at
           received_at, elapsed_start = committed_at
-          age = response_age(response.headers, received_at).seconds + (Time.instant - elapsed_start)
+          age = response_age(response.headers, received_at) + (Time.instant - elapsed_start)
         else
-          age = response_age(response.headers, stored_at).seconds
+          age = response_age(response.headers, stored_at)
         end
         if remaining = response_freshness(response.headers, age)
           ttl = remaining if remaining < ttl
@@ -178,7 +178,7 @@ module Kemal::Cache
             request_method: request_method,
             vary_request_headers: snapshot_vary_headers(response.headers, request_headers),
             stored_at: stored_at,
-            origin_age: age.total_seconds.to_i64,
+            origin_age: age.total_seconds,
           ).to_json
           safe_store_set(store, key, payload, ttl, generation, context)
         end
@@ -477,12 +477,12 @@ module Kemal::Cache
       end
     end
 
-    private def response_age(headers : HTTP::Headers, received_at : Time) : Int64
+    private def response_age(headers : HTTP::Headers, received_at : Time) : Time::Span
       supplied_age = headers["Age"]?.try(&.to_u64?) || 0_u64
-      age = {supplied_age, MAX_AGE.to_u64}.min.to_i64
+      age = {supplied_age, MAX_AGE.to_u64}.min.to_i64.seconds
       if date = headers["Date"]?.try { |value| HTTP.parse_time(value) }
-        apparent_age = (received_at - date).total_seconds.to_i64
-        age = {age, apparent_age.clamp(0_i64, MAX_AGE)}.max
+        apparent_age = (received_at - date).clamp(0.seconds, MAX_AGE.seconds)
+        age = {age, apparent_age}.max
       end
       age
     end

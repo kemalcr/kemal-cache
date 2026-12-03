@@ -79,10 +79,9 @@ module Kemal::Cache
     end
 
     def cache_key(context : HTTP::Server::Context) : String
-      key = @key_generator.try(&.call(context)) || context.request.resource
+      key = resource_cache_key(context)
       method = context.request.method.upcase
-      return key if method == "GET" || !cacheable_method?(method)
-      "#{method} #{key}"
+      cacheable_method?(method) ? method_cache_key(key, method) : key
     end
 
     def ttl_resolver : TTLResolver?
@@ -113,32 +112,25 @@ module Kemal::Cache
     end
 
     def invalidate(key : String) : Nil
-      @store.invalidate(key)
-      observe(EventType::Invalidate, key: key)
+      invalidate_key(key)
     end
 
     def try_invalidate(key : String) : Bool
-      @store.invalidate(key)
-      observe(EventType::Invalidate, key: key)
-      true
-    rescue error
-      observe_store_error("delete", key: key, error: error)
-      false
+      try_invalidate_key(key)
     end
 
     def invalidate(context : HTTP::Server::Context) : Nil
-      key = cache_key(context)
-      @store.invalidate(key)
-      observe(EventType::Invalidate, key: key, context: context)
+      each_invalidation_key(context) { |key| invalidate_key(key, context) }
     end
 
     def try_invalidate(context : HTTP::Server::Context) : Bool
-      key = cache_key(context)
-      @store.invalidate(key)
-      observe(EventType::Invalidate, key: key, context: context)
-      true
+      successful = true
+      each_invalidation_key(context) do |key|
+        successful = false unless try_invalidate_key(key, context)
+      end
+      successful
     rescue error
-      observe_store_error("delete", key: key, context: context, error: error)
+      observe_store_error("delete", context: context, error: error)
       false
     end
 
@@ -193,6 +185,35 @@ module Kemal::Cache
         status_code: status_code || context.try(&.response.status_code),
         detail: detail,
       )))
+    end
+
+    private def resource_cache_key(context : HTTP::Server::Context) : String
+      @key_generator.try(&.call(context)) || context.request.resource
+    end
+
+    private def method_cache_key(key : String, method : String) : String
+      method == "GET" ? key : "#{method} #{key}"
+    end
+
+    private def each_invalidation_key(context : HTTP::Server::Context, & : String ->) : Nil
+      key = resource_cache_key(context)
+      yield key
+      @cacheable_methods.each do |method|
+        yield method_cache_key(key, method) unless method == "GET"
+      end
+    end
+
+    private def invalidate_key(key : String, context : HTTP::Server::Context? = nil) : Nil
+      @store.invalidate(key)
+      observe(EventType::Invalidate, key: key, context: context)
+    end
+
+    private def try_invalidate_key(key : String, context : HTTP::Server::Context? = nil) : Bool
+      invalidate_key(key, context)
+      true
+    rescue error
+      observe_store_error("delete", key: key, context: context, error: error)
+      false
     end
 
     private def observe_store_error(operation : String, *, key : String? = nil, context : HTTP::Server::Context? = nil, error : Exception) : Nil

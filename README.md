@@ -493,7 +493,9 @@ Use `try_invalidate` when you want a non-raising result:
 removed = config.try_invalidate("/articles?page=2")
 ```
 
-Invalidate directly from a request context when the key depends on request data:
+Invalidate directly from a request context when the key depends on request data.
+This computes the resource key once and removes the GET key and each configured non-GET method's key.
+The string overload removes one exact key, such as `POST /articles`.
 
 ```crystal
 post "/articles/cache/invalidate" do |env|

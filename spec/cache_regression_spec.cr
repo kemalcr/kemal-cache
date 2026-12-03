@@ -93,6 +93,48 @@ describe Kemal::Cache::Handler do
     response.body.should eq("GET response")
   end
 
+  [false, true].each do |try_invalidate|
+    operation = try_invalidate ? "try_invalidate" : "invalidate"
+    it "invalidates all cached methods for a resource with #{operation}(context)" do
+      value = "before"
+      article_path = "/#{operation}/article"
+      update_path = "/#{operation}/update"
+      config = Kemal::Cache::Config.new(
+        cacheable_methods: ["GET", "POST"],
+        key_generator: ->(_context : HTTP::Server::Context) { article_path },
+        skip_if: ->(context : HTTP::Server::Context) { context.request.path == update_path },
+      )
+      mount_cache(config) do
+        get(article_path) { "GET #{value}" }
+        post(article_path) { "POST #{value}" }
+        post update_path do |env|
+          value = "after"
+          if try_invalidate
+            config.try_invalidate(env).should be_true
+          else
+            config.invalidate(env)
+          end
+          "updated"
+        end
+      end
+
+      get article_path
+      post article_path
+      get article_path
+      response.headers["X-Kemal-Cache"].should eq("HIT")
+      post article_path
+      response.headers["X-Kemal-Cache"].should eq("HIT")
+
+      post update_path
+      response.body.should eq("updated")
+      get article_path
+      response.body.should eq("GET after")
+      post article_path
+      response.body.should eq("POST after")
+      config.stats.invalidations.should eq(2)
+    end
+  end
+
   it "treats absent and empty Vary request headers as distinct" do
     mount_cache do
       get "/locale" do |env|
@@ -245,6 +287,27 @@ describe Kemal::Cache::Handler do
     response.body.should eq("4")
   end
 
+  it "subtracts fractional apparent age from freshness derived from Date" do
+    store = RecordingStore.new
+    handler = Kemal::Cache::Handler.new(Kemal::Cache::Config.new(store: store))
+    earliest_age = 0.seconds
+    handler.next = ->(context : HTTP::Server::Context) do
+      now = Time.utc
+      if now.nanosecond < 100_000_000
+        sleep 100.milliseconds
+        now = Time.utc
+      end
+      date = Time.unix(now.to_unix)
+      earliest_age = now - date
+      context.response.headers["Date"] = HTTP.format_time(date)
+      context.response.headers["Cache-Control"] = "max-age=2"
+      context.response.print "fresh"
+    end
+
+    process_request(handler, HTTP::Request.new("GET", "/fresh")).body.should eq("fresh")
+    store.last_ttl.not_nil!.should be <= (2.seconds - earliest_age)
+  end
+
   it "does not store responses started before invalidate or clear" do
     [false, true].each do |clear|
       entered = Channel(Nil).new
@@ -330,7 +393,7 @@ describe Kemal::Cache::Handler do
     response.headers["Content-Length"].should eq("42")
   end
 
-  it "accounts for time spent in the cache in the Age header" do
+  it "adds fractional origin and resident ages before writing the Age header" do
     store = RecordingStore.new
     store.prime("/aged", Kemal::Cache::CachedResponse.new(
       status_code: 200,
@@ -338,14 +401,14 @@ describe Kemal::Cache::Handler do
       body: "aged",
       request_method: "GET",
       vary_request_headers: {} of String => String?,
-      stored_at: Time.utc - 4.seconds,
-      origin_age: 5_i64,
+      stored_at: Time.utc - 4600.milliseconds,
+      origin_age: 5.6,
     ).to_json)
     mount_cache(Kemal::Cache::Config.new(store: store)) { get("/aged") { "origin" } }
 
     get "/aged"
     response.headers["X-Kemal-Cache"].should eq("HIT")
-    response.headers["Age"].to_i.should be >= 9
+    response.headers["Age"].to_i.should be >= 10
   end
 
   it "treats payloads from the previous format as misses" do
