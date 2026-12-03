@@ -1,3 +1,8 @@
+# Unreleased
+
+- Upgrading kemal-cache starts a fresh Redis cache in the new key format. Old entries expire on their existing TTLs. Update restricted Redis ACLs to allow `EVAL` and access to `kemal-cache-v2.*`.
+- Context-based invalidation clears the GET key and all configured method variants for the resource.
+
 # 1.2.0 (04-04-2026)
 
 - Added fail-open handler behavior for store `get`, `set`, and corrupt-payload `delete` errors so cache backend failures do not break otherwise successful requests.
